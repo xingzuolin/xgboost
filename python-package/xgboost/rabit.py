@@ -168,12 +168,17 @@ def allreduce(data, op, prepare_fun=None):
     This function is not thread-safe.
     """
     if not isinstance(data, np.ndarray):
-        raise Exception('allreduce only takes in numpy.ndarray')
+        raise TypeError('allreduce only takes in numpy.ndarray, got {}'.format(
+            type(data).__name__))
     buf = data.ravel()
     if buf.base is data.base:
         buf = buf.copy()
     if buf.dtype not in DTYPE_ENUM__:
-        raise Exception('data type %s not supported' % str(buf.dtype))
+        raise TypeError(
+            'data type {} not supported for allreduce. '
+            'Supported types: {}'.format(
+                str(buf.dtype),
+                ', '.join(str(k) for k in DTYPE_ENUM__.keys())))
     if prepare_fun is None:
         _LIB.RabitAllreduce(buf.ctypes.data_as(ctypes.c_void_p),
                             buf.size, DTYPE_ENUM__[buf.dtype],

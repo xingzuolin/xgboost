@@ -520,5 +520,10 @@ def cv(params, dtrain, num_boost_round=10, nfold=3, stratified=False, folds=None
             import pandas as pd
             results = pd.DataFrame.from_dict(results)
         except ImportError:
-            pass
+            import warnings
+            warnings.warn(
+                'Training results will not be returned as pandas DataFrame '
+                'because pandas is not installed. To suppress this warning, '
+                'either install pandas or pass as_pandas=False to cv().',
+                UserWarning)
     return results

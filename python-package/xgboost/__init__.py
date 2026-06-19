@@ -18,8 +18,14 @@ try:
     from .sklearn import XGBModel, XGBClassifier, XGBRegressor, XGBRanker
     from .sklearn import XGBRFClassifier, XGBRFRegressor
     from .plotting import plot_importance, plot_tree, to_graphviz
-except ImportError:
-    pass
+except ImportError as e:
+    import_error_msg = str(e)
+    # Only silence errors from optional dependencies (sklearn, matplotlib/graphviz).
+    # Re-raise if the error is from xgboost's own modules.
+    if 'sklearn' not in import_error_msg and \
+       'matplotlib' not in import_error_msg and \
+       'graphviz' not in import_error_msg:
+        raise
 
 if sys.version_info[:2] == (3, 5):
     warnings.warn(

@@ -336,7 +336,10 @@ class XGBModel(XGBModelBase):
                 if k in params.keys() and params[k] is None:
                     params[k] = parse_parameter(v)
         except XGBoostError:
-            pass
+            warnings.warn(
+                'Failed to load booster configuration for get_params. '
+                'Internal parameter values may not be reflected.',
+                UserWarning)
         return params
 
     def get_xgb_params(self):
