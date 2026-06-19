@@ -574,6 +574,44 @@ class DaskScikitLearnBase(XGBModel):
         prediction : dask.array.Array'''
         raise NotImplementedError
 
+    def _dask_fit(self, params, X, y, sample_weights=None,
+                  eval_set=None, sample_weight_eval_set=None,
+                  verbose=True):
+        '''Shared fit logic for Dask scikit-learn wrappers.
+
+        Parameters
+        ----------
+        params : dict
+            XGBoost parameters (may be modified for classification).
+        X, y, sample_weights, eval_set, sample_weight_eval_set, verbose :
+            Same as fit().
+
+        Returns
+        -------
+        self
+        '''
+        _assert_dask_support()
+        dtrain = DaskDMatrix(client=self.client,
+                             data=X, label=y, weight=sample_weights)
+        evals = _evaluation_matrices(self.client,
+                                     eval_set, sample_weight_eval_set)
+
+        results = train(self.client, params, dtrain,
+                        num_boost_round=self.get_num_boosting_rounds(),
+                        evals=evals, verbose_eval=verbose)
+        # pylint: disable=attribute-defined-outside-init
+        self._Booster = results['booster']
+        self.evals_result_ = results['history']
+        return self
+
+    def _dask_predict(self, data):
+        '''Shared predict logic for Dask scikit-learn wrappers.'''
+        _assert_dask_support()
+        test_dmatrix = DaskDMatrix(client=self.client, data=data)
+        pred_probs = predict(client=self.client,
+                             model=self.get_booster(), data=test_dmatrix)
+        return pred_probs
+
     @property
     def client(self):
         '''The dask client used in this model.'''
@@ -595,28 +633,12 @@ class DaskXGBRegressor(DaskScikitLearnBase):
             eval_set=None,
             sample_weight_eval_set=None,
             verbose=True):
-        _assert_dask_support()
-        dtrain = DaskDMatrix(client=self.client,
-                             data=X, label=y, weight=sample_weights)
         params = self.get_xgb_params()
-        evals = _evaluation_matrices(self.client,
-                                     eval_set, sample_weight_eval_set)
-
-        results = train(self.client, params, dtrain,
-                        num_boost_round=self.get_num_boosting_rounds(),
-                        evals=evals, verbose_eval=verbose)
-        # pylint: disable=attribute-defined-outside-init
-        self._Booster = results['booster']
-        # pylint: disable=attribute-defined-outside-init
-        self.evals_result_ = results['history']
-        return self
+        return self._dask_fit(params, X, y, sample_weights,
+                              eval_set, sample_weight_eval_set, verbose)
 
     def predict(self, data):  # pylint: disable=arguments-differ
-        _assert_dask_support()
-        test_dmatrix = DaskDMatrix(client=self.client, data=data)
-        pred_probs = predict(client=self.client,
-                             model=self.get_booster(), data=test_dmatrix)
-        return pred_probs
+        return self._dask_predict(data)
 
 
 @xgboost_model_doc(
@@ -634,9 +656,6 @@ class DaskXGBClassifier(DaskScikitLearnBase, XGBClassifierBase):
             eval_set=None,
             sample_weight_eval_set=None,
             verbose=True):
-        _assert_dask_support()
-        dtrain = DaskDMatrix(client=self.client,
-                             data=X, label=y, weight=sample_weights)
         params = self.get_xgb_params()
 
         # pylint: disable=attribute-defined-outside-init
@@ -652,19 +671,8 @@ class DaskXGBClassifier(DaskScikitLearnBase, XGBClassifierBase):
         else:
             params["objective"] = "binary:logistic"
 
-        evals = _evaluation_matrices(self.client,
-                                     eval_set, sample_weight_eval_set)
-        results = train(self.client, params, dtrain,
-                        num_boost_round=self.get_num_boosting_rounds(),
-                        evals=evals, verbose_eval=verbose)
-        self._Booster = results['booster']
-        # pylint: disable=attribute-defined-outside-init
-        self.evals_result_ = results['history']
-        return self
+        return self._dask_fit(params, X, y, sample_weights,
+                              eval_set, sample_weight_eval_set, verbose)
 
     def predict(self, data):  # pylint: disable=arguments-differ
-        _assert_dask_support()
-        test_dmatrix = DaskDMatrix(client=self.client, data=data)
-        pred_probs = predict(client=self.client,
-                             model=self.get_booster(), data=test_dmatrix)
-        return pred_probs
+        return self._dask_predict(data)

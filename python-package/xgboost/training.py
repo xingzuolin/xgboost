@@ -10,6 +10,28 @@ from . import rabit
 from . import callback
 
 
+def _split_callbacks(callbacks):
+    """Split callbacks into before-iteration and after-iteration groups.
+
+    Parameters
+    ----------
+    callbacks : list
+        List of callback functions.
+
+    Returns
+    -------
+    callbacks_before_iter : list
+    callbacks_after_iter : list
+    """
+    callbacks_before_iter = [
+        cb for cb in callbacks
+        if cb.__dict__.get('before_iteration', False)]
+    callbacks_after_iter = [
+        cb for cb in callbacks
+        if not cb.__dict__.get('before_iteration', False)]
+    return callbacks_before_iter, callbacks_after_iter
+
+
 def _train_internal(params, dtrain,
                     num_boost_round=10, evals=(),
                     obj=None, feval=None,
@@ -52,12 +74,7 @@ def _train_internal(params, dtrain,
     start_iteration = int(version / 2)
     nboost += start_iteration
 
-    callbacks_before_iter = [
-        cb for cb in callbacks
-        if cb.__dict__.get('before_iteration', False)]
-    callbacks_after_iter = [
-        cb for cb in callbacks
-        if not cb.__dict__.get('before_iteration', False)]
+    callbacks_before_iter, callbacks_after_iter = _split_callbacks(callbacks)
 
     for i in range(start_iteration, num_boost_round):
         for cb in callbacks_before_iter:
@@ -475,12 +492,7 @@ def cv(params, dtrain, num_boost_round=10, nfold=3, stratified=False, folds=None
         if isinstance(verbose_eval, int):
             callbacks.append(callback.print_evaluation(verbose_eval, show_stdv=show_stdv))
 
-    callbacks_before_iter = [
-        cb for cb in callbacks if
-        cb.__dict__.get('before_iteration', False)]
-    callbacks_after_iter = [
-        cb for cb in callbacks if
-        not cb.__dict__.get('before_iteration', False)]
+    callbacks_before_iter, callbacks_after_iter = _split_callbacks(callbacks)
 
     for i in range(num_boost_round):
         for cb in callbacks_before_iter:
