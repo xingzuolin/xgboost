@@ -19,6 +19,7 @@ from recommonmark.parser import CommonMarkParser
 import sys
 import re
 import os
+import shutil
 import subprocess
 import guzzle_sphinx_theme
 
@@ -36,20 +37,19 @@ try:
     filename, _ = urllib.request.urlretrieve(
         'https://s3-us-west-2.amazonaws.com/xgboost-docs/{}.tar.bz2'.format(
             git_branch[0]))
-    call(
-        'if [ -d tmp ]; then rm -rf tmp; fi; mkdir -p tmp/jvm; cd tmp/jvm; tar xvf {}'
-        .format(filename),
-        shell=True)
+    os.makedirs('tmp/jvm', exist_ok=True)
+    subprocess.check_call(['tar', 'xvf', filename, '-C', 'tmp/jvm'])
 except HTTPError:
     print('JVM doc not found. Skipping...')
 try:
     filename, _ = urllib.request.urlretrieve(
         'https://s3-us-west-2.amazonaws.com/xgboost-docs/doxygen/{}.tar.bz2'.
         format(git_branch[0]))
-    call(
-        'mkdir -p tmp/dev; cd tmp/dev; tar xvf {}; mv doc_doxygen/html/* .; rm -rf doc_doxygen'
-        .format(filename),
-        shell=True)
+    os.makedirs('tmp/dev', exist_ok=True)
+    subprocess.check_call(['tar', 'xvf', filename, '-C', 'tmp/dev'])
+    for item in os.listdir('tmp/dev/doc_doxygen/html'):
+        shutil.move(os.path.join('tmp/dev/doc_doxygen/html', item), 'tmp/dev/')
+    shutil.rmtree('tmp/dev/doc_doxygen')
 except HTTPError:
     print('C API doc not found. Skipping...')
 
@@ -218,7 +218,7 @@ intersphinx_mapping = {
 def run_doxygen(folder):
     """Run the doxygen make command in the designated folder."""
     try:
-        retcode = subprocess.call("cd %s; make doxygen" % folder, shell=True)
+        retcode = subprocess.call(['make', 'doxygen'], cwd=folder)
         if retcode < 0:
             sys.stderr.write("doxygen terminated by signal %s" % (-retcode))
     except OSError as e:

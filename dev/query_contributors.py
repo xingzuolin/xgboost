@@ -1,19 +1,21 @@
 """Query list of all contributors and reviewers in a release"""
 
 from sh.contrib import git
+import os
 import sys
 import re
 import requests
 import json
 
-if len(sys.argv) != 5:
-    print(f'Usage: {sys.argv[0]} [starting commit/tag] [ending commit/tag] [GitHub username] [GitHub password]')
+if len(sys.argv) < 3:
+    print(f'Usage: {sys.argv[0]} [starting commit/tag] [ending commit/tag]')
+    print('Set GITHUB_USERNAME and GITHUB_TOKEN environment variables for authentication.')
     sys.exit(1)
 
 from_commit = sys.argv[1]
 to_commit = sys.argv[2]
-username = sys.argv[3]
-password = sys.argv[4]
+username = os.environ.get('GITHUB_USERNAME', '')
+password = os.environ.get('GITHUB_TOKEN', '')
 
 contributors = set()
 reviewers = set()
