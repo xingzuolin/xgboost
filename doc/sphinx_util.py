@@ -8,9 +8,8 @@ import subprocess
 READTHEDOCS_BUILD = (os.environ.get('READTHEDOCS', None) is not None)
 
 if not os.path.exists('web-data'):
-  subprocess.call('rm -rf web-data;' +
-                  'git clone https://github.com/dmlc/web-data', shell = True)
+  subprocess.call(['git', 'clone', 'https://github.com/dmlc/web-data'])
 else:
-  subprocess.call('cd web-data; git pull', shell=True)
+  subprocess.call(['git', 'pull'], cwd='web-data')
 
 sys.stderr.write('READTHEDOCS=%s\n' % (READTHEDOCS_BUILD))

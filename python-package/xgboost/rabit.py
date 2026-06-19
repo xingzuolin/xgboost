@@ -3,10 +3,32 @@
 """Distributed XGBoost Rabit related API."""
 import sys
 import ctypes
+import io
 import pickle
 import numpy as np
 
 from .core import _LIB, c_str, STRING_TYPES
+
+_PICKLE_SAFE_MODULES = frozenset({
+    'numpy', 'numpy.core.multiarray', 'numpy.core._multiarray_umath',
+    'xgboost', 'xgboost.core', 'xgboost.sklearn',
+    'builtins', 'collections', '_codecs',
+})
+
+
+class _SafeUnpickler(pickle.Unpickler):
+    """Restrict unpickling to known-safe modules used by XGBoost."""
+
+    def find_class(self, module, name):
+        if module.split('.')[0] not in _PICKLE_SAFE_MODULES:
+            raise pickle.UnpicklingError(
+                "Deserialization of {}.{} is not allowed".format(module, name))
+        return super().find_class(module, name)
+
+
+def _safe_pickle_loads(data):
+    """Deserialize data using a restricted unpickler."""
+    return _SafeUnpickler(io.BytesIO(data)).load()
 
 
 def _init_rabit():
@@ -121,7 +143,7 @@ def broadcast(data, root):
         # run second
         _LIB.RabitBroadcast(ctypes.cast(dptr, ctypes.c_void_p),
                             length.value, root)
-        data = pickle.loads(dptr.raw)
+        data = _safe_pickle_loads(dptr.raw)
         del dptr
     else:
         _LIB.RabitBroadcast(ctypes.cast(ctypes.c_char_p(s), ctypes.c_void_p),

@@ -48,7 +48,11 @@ def maybe_makedirs(path):
 
 def run(command, **kwargs):
     print(command)
-    subprocess.check_call(command, shell=True, **kwargs)
+    if isinstance(command, list):
+        subprocess.check_call(command, **kwargs)
+    else:
+        import shlex
+        subprocess.check_call(shlex.split(command), **kwargs)
 
 
 def cp(source, target):
@@ -84,7 +88,9 @@ if __name__ == "__main__":
             else:
                 maybe_generator = ""
             if sys.platform == "linux":
-                maybe_parallel_build = " -- -j $(nproc)"
+                import multiprocessing
+                maybe_parallel_build = " -- -j {}".format(
+                    multiprocessing.cpu_count())
             else:
                 maybe_parallel_build = ""
 

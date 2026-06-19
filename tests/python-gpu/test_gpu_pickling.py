@@ -65,7 +65,7 @@ class TestPickling(unittest.TestCase):
         env.update(cuda_environment)
 
         # Load model in a CPU only environment.
-        status = subprocess.call(command, env=env, shell=True)
+        status = subprocess.call(args, env=env)
         assert status == 0
         os.remove(model_path)
 
