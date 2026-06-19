@@ -348,6 +348,105 @@ class XGBModel(XGBModelBase):
         """Gets the number of xgboost boosting rounds."""
         return self.n_estimators
 
+    def _build_eval_set(self, eval_set, sample_weight_eval_set,
+                        label_transform=None, missing=None, nthread=None,
+                        eval_group=None, eval_name_prefix='validation'):
+        """Construct evaluation DMatrix list from eval_set.
+
+        Parameters
+        ----------
+        eval_set : list of (X, y) tuples
+        sample_weight_eval_set : list of weight arrays or None
+        label_transform : callable, optional
+            Transform to apply to labels (e.g. LabelEncoder.transform).
+        missing : float, optional
+            Missing value. Defaults to self.missing.
+        nthread : int, optional
+            Number of threads. Defaults to self.n_jobs.
+        eval_group : list of group arrays, optional
+            Group info for ranking eval sets.
+        eval_name_prefix : str
+            Prefix for eval set names.
+
+        Returns
+        -------
+        evals : list of (DMatrix, name) tuples, or empty tuple
+        """
+        if eval_set is None:
+            return ()
+        if missing is None:
+            missing = self.missing
+        if nthread is None:
+            nthread = self.n_jobs
+        if sample_weight_eval_set is None:
+            sample_weight_eval_set = [None] * len(eval_set)
+
+        evals = []
+        for i in range(len(eval_set)):
+            label = eval_set[i][1]
+            if label_transform is not None:
+                label = label_transform(label)
+            dmat = DMatrix(
+                eval_set[i][0], label=label,
+                missing=missing,
+                weight=sample_weight_eval_set[i],
+                nthread=nthread)
+            if eval_group is not None:
+                dmat.set_group(eval_group[i])
+            evals.append(dmat)
+        nevals = len(evals)
+        eval_names = [
+            "{}_{}".format(eval_name_prefix, i) for i in range(nevals)
+        ]
+        return list(zip(evals, eval_names))
+
+    @staticmethod
+    def _process_eval_metric(eval_metric, params):
+        """Process eval_metric: extract feval callable and update params.
+
+        Returns
+        -------
+        feval : callable or None
+        """
+        feval = eval_metric if callable(eval_metric) else None
+        if eval_metric is not None:
+            if callable(eval_metric):
+                pass  # feval already set, don't add to params
+            else:
+                params.update({'eval_metric': eval_metric})
+        return feval
+
+    def _store_evals_result(self, evals_result):
+        """Store evaluation results on self after training."""
+        if evals_result:
+            for val in evals_result.items():
+                evals_result_key = list(val[1].keys())[0]
+                evals_result[val[0]][evals_result_key] = val[1][
+                    evals_result_key]
+            self.evals_result_ = evals_result
+
+    def _store_early_stopping_attrs(self, early_stopping_rounds):
+        """Copy early stopping attributes from Booster to self."""
+        if early_stopping_rounds is not None:
+            self.best_score = self._Booster.best_score
+            self.best_iteration = self._Booster.best_iteration
+            self.best_ntree_limit = self._Booster.best_ntree_limit
+
+    @staticmethod
+    def _handle_custom_objective(objective, default_objective):
+        """Process a potentially callable objective.
+
+        Returns
+        -------
+        obj : callable or None
+            Decorated objective if callable, else None.
+        objective_str : str
+            The objective string to pass to XGBoost.
+        """
+        if callable(objective):
+            return _objective_decorator(objective), default_objective
+        return None, objective
+
     def save_model(self, fname: str):
         """Save the model to a file.
 
@@ -494,41 +593,24 @@ class XGBModel(XGBModelBase):
 
                 [xgb.callback.reset_learning_rate(custom_rates)]
         """
+        if eval_set is not None:
+            if not isinstance(eval_set[0], (list, tuple)):
+                raise TypeError('Unexpected input type for `eval_set`')
+
         train_dmatrix = DMatrix(data=X, label=y, weight=sample_weight,
                                 base_margin=base_margin,
                                 missing=self.missing,
                                 nthread=self.n_jobs)
 
         evals_result = {}
-
-        if eval_set is not None:
-            if not isinstance(eval_set[0], (list, tuple)):
-                raise TypeError('Unexpected input type for `eval_set`')
-            if sample_weight_eval_set is None:
-                sample_weight_eval_set = [None] * len(eval_set)
-            evals = list(
-                DMatrix(eval_set[i][0], label=eval_set[i][1], missing=self.missing,
-                        weight=sample_weight_eval_set[i], nthread=self.n_jobs)
-                for i in range(len(eval_set)))
-            evals = list(zip(evals, ["validation_{}".format(i) for i in
-                                     range(len(evals))]))
-        else:
-            evals = ()
+        evals = self._build_eval_set(eval_set, sample_weight_eval_set)
 
         params = self.get_xgb_params()
 
-        if callable(self.objective):
-            obj = _objective_decorator(self.objective)
-            params["objective"] = "reg:squarederror"
-        else:
-            obj = None
+        obj, params["objective"] = self._handle_custom_objective(
+            self.objective, "reg:squarederror")
 
-        feval = eval_metric if callable(eval_metric) else None
-        if eval_metric is not None:
-            if callable(eval_metric):
-                eval_metric = None
-            else:
-                params.update({'eval_metric': eval_metric})
+        feval = self._process_eval_metric(eval_metric, params)
 
         self._Booster = train(params, train_dmatrix,
                               self.get_num_boosting_rounds(), evals=evals,
@@ -537,16 +619,8 @@ class XGBModel(XGBModelBase):
                               verbose_eval=verbose, xgb_model=xgb_model,
                               callbacks=callbacks)
 
-        if evals_result:
-            for val in evals_result.items():
-                evals_result_key = list(val[1].keys())[0]
-                evals_result[val[0]][evals_result_key] = val[1][evals_result_key]
-            self.evals_result_ = evals_result
-
-        if early_stopping_rounds is not None:
-            self.best_score = self._Booster.best_score
-            self.best_iteration = self._Booster.best_iteration
-            self.best_ntree_limit = self._Booster.best_ntree_limit
+        self._store_evals_result(evals_result)
+        self._store_early_stopping_attrs(early_stopping_rounds)
         return self
 
     def predict(self, data, output_margin=False, ntree_limit=None,
@@ -754,12 +828,8 @@ class XGBClassifier(XGBModel, XGBClassifierBase):
 
         xgb_options = self.get_xgb_params()
 
-        if callable(self.objective):
-            obj = _objective_decorator(self.objective)
-            # Use default value. Is it really not used ?
-            xgb_options["objective"] = "binary:logistic"
-        else:
-            obj = None
+        obj, xgb_options["objective"] = self._handle_custom_objective(
+            self.objective, "binary:logistic")
 
         if self.n_classes_ > 2:
             # Switch to using a multiclass objective in the underlying
@@ -767,31 +837,14 @@ class XGBClassifier(XGBModel, XGBClassifierBase):
             xgb_options['objective'] = 'multi:softprob'
             xgb_options['num_class'] = self.n_classes_
 
-        feval = eval_metric if callable(eval_metric) else None
-        if eval_metric is not None:
-            if callable(eval_metric):
-                eval_metric = None
-            else:
-                xgb_options.update({"eval_metric": eval_metric})
+        feval = self._process_eval_metric(eval_metric, xgb_options)
 
         self._le = XGBoostLabelEncoder().fit(y)
         training_labels = self._le.transform(y)
 
-        if eval_set is not None:
-            if sample_weight_eval_set is None:
-                sample_weight_eval_set = [None] * len(eval_set)
-            evals = list(
-                DMatrix(eval_set[i][0],
-                        label=self._le.transform(eval_set[i][1]),
-                        missing=self.missing, weight=sample_weight_eval_set[i],
-                        nthread=self.n_jobs)
-                for i in range(len(eval_set))
-            )
-            nevals = len(evals)
-            eval_names = ["validation_{}".format(i) for i in range(nevals)]
-            evals = list(zip(evals, eval_names))
-        else:
-            evals = ()
+        evals = self._build_eval_set(
+            eval_set, sample_weight_eval_set,
+            label_transform=self._le.transform)
 
         if len(X.shape) != 2:
             # Simply raise an error here since there might be many
@@ -812,17 +865,8 @@ class XGBClassifier(XGBModel, XGBClassifierBase):
                               callbacks=callbacks)
 
         self.objective = xgb_options["objective"]
-        if evals_result:
-            for val in evals_result.items():
-                evals_result_key = list(val[1].keys())[0]
-                evals_result[val[0]][
-                    evals_result_key] = val[1][evals_result_key]
-            self.evals_result_ = evals_result
-
-        if early_stopping_rounds is not None:
-            self.best_score = self._Booster.best_score
-            self.best_iteration = self._Booster.best_iteration
-            self.best_ntree_limit = self._Booster.best_ntree_limit
+        self._store_evals_result(evals_result)
+        self._store_early_stopping_attrs(early_stopping_rounds)
 
         return self
 
@@ -929,49 +973,6 @@ class XGBClassifier(XGBModel, XGBClassifierBase):
         classone_probs = class_probs
         classzero_probs = 1.0 - classone_probs
         return np.vstack((classzero_probs, classone_probs)).transpose()
-
-    def evals_result(self):
-        """Return the evaluation results.
-
-        If **eval_set** is passed to the `fit` function, you can call
-        ``evals_result()`` to get evaluation results for all passed **eval_sets**.
-        When **eval_metric** is also passed to the `fit` function, the
-        **evals_result** will contain the **eval_metrics** passed to the `fit` function.
-
-        Returns
-        -------
-        evals_result : dictionary
-
-        Example
-        -------
-
-        .. code-block:: python
-
-            param_dist = {'objective':'binary:logistic', 'n_estimators':2}
-
-            clf = xgb.XGBClassifier(**param_dist)
-
-            clf.fit(X_train, y_train,
-                    eval_set=[(X_train, y_train), (X_test, y_test)],
-                    eval_metric='logloss',
-                    verbose=True)
-
-            evals_result = clf.evals_result()
-
-        The variable **evals_result** will contain
-
-        .. code-block:: python
-
-            {'validation_0': {'logloss': ['0.604835', '0.531479']},
-            'validation_1': {'logloss': ['0.41965', '0.17686']}}
-        """
-        if self.evals_result_:
-            evals_result = self.evals_result_
-        else:
-            raise XGBoostError('No results.')
-
-        return evals_result
-
 
 @xgboost_model_doc(
     "scikit-learn API for XGBoost random forest classification.",
@@ -1176,11 +1177,6 @@ class XGBRanker(XGBModel):
                 raise ValueError(
                     "group is required for all eval datasets for ranking task")
 
-        def _dmat_init(group, **params):
-            ret = DMatrix(**params)
-            ret.set_group(group)
-            return ret
-
         train_dmatrix = DMatrix(data=X, label=y, weight=sample_weight,
                                 base_margin=base_margin,
                                 missing=self.missing, nthread=self.n_jobs)
@@ -1188,30 +1184,16 @@ class XGBRanker(XGBModel):
 
         evals_result = {}
 
-        if eval_set is not None:
-            if sample_weight_eval_set is None:
-                sample_weight_eval_set = [None] * len(eval_set)
-            evals = [_dmat_init(eval_group[i],
-                                data=eval_set[i][0],
-                                label=eval_set[i][1],
-                                missing=self.missing,
-                                weight=sample_weight_eval_set[i],
-                                nthread=self.n_jobs)
-                     for i in range(len(eval_set))]
-            nevals = len(evals)
-            eval_names = ["eval_{}".format(i) for i in range(nevals)]
-            evals = list(zip(evals, eval_names))
-        else:
-            evals = ()
+        evals = self._build_eval_set(
+            eval_set, sample_weight_eval_set,
+            eval_group=eval_group, eval_name_prefix='eval')
 
         params = self.get_xgb_params()
 
-        feval = eval_metric if callable(eval_metric) else None
-        if eval_metric is not None:
-            if callable(eval_metric):
-                raise ValueError(
-                    'Custom evaluation metric is not yet supported for XGBRanker.')
-            params.update({'eval_metric': eval_metric})
+        if callable(eval_metric):
+            raise ValueError(
+                'Custom evaluation metric is not yet supported for XGBRanker.')
+        feval = self._process_eval_metric(eval_metric, params)
 
         self._Booster = train(params, train_dmatrix,
                               self.n_estimators,
@@ -1222,17 +1204,8 @@ class XGBRanker(XGBModel):
                               callbacks=callbacks)
 
         self.objective = params["objective"]
-
-        if evals_result:
-            for val in evals_result.items():
-                evals_result_key = list(val[1].keys())[0]
-                evals_result[val[0]][evals_result_key] = val[1][evals_result_key]
-            self.evals_result = evals_result
-
-        if early_stopping_rounds is not None:
-            self.best_score = self._Booster.best_score
-            self.best_iteration = self._Booster.best_iteration
-            self.best_ntree_limit = self._Booster.best_ntree_limit
+        self._store_evals_result(evals_result)
+        self._store_early_stopping_attrs(early_stopping_rounds)
 
         return self
 
