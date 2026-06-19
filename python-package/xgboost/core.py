@@ -133,7 +133,10 @@ def _load_lib():
     """Load xgboost Library."""
     lib_paths = find_lib_path()
     if not lib_paths:
-        return None
+        raise XGBoostError(
+            'Cannot find XGBoost Library in the candidate path. '
+            'Please refer to https://xgboost.readthedocs.io/en/latest/build.html '
+            'for installing XGBoost.')
     try:
         pathBackup = os.environ['PATH'].split(os.pathsep)
     except KeyError:
@@ -481,9 +484,10 @@ class DMatrix(object):
             try:
                 csr = scipy.sparse.csr_matrix(data)
                 self._init_from_csr(csr)
-            except Exception:
-                raise TypeError('can not initialize DMatrix from'
-                                ' {}'.format(type(data).__name__))
+            except Exception as e:
+                raise TypeError(
+                    'can not initialize DMatrix from'
+                    ' {}: {}'.format(type(data).__name__, str(e)))
 
         if label is not None:
             self.set_label(label)
@@ -1560,20 +1564,22 @@ class Booster(object):
             need_close = True
         else:
             need_close = False
-        ret = self.get_dump(fmap, with_stats, dump_format)
-        if dump_format == 'json':
-            fout.write('[\n')
-            for i, _ in enumerate(ret):
-                fout.write(ret[i])
-                if i < len(ret) - 1:
-                    fout.write(",\n")
-            fout.write('\n]')
-        else:
-            for i, _ in enumerate(ret):
-                fout.write('booster[{}]:\n'.format(i))
-                fout.write(ret[i])
-        if need_close:
-            fout.close()
+        try:
+            ret = self.get_dump(fmap, with_stats, dump_format)
+            if dump_format == 'json':
+                fout.write('[\n')
+                for i, _ in enumerate(ret):
+                    fout.write(ret[i])
+                    if i < len(ret) - 1:
+                        fout.write(",\n")
+                fout.write('\n]')
+            else:
+                for i, _ in enumerate(ret):
+                    fout.write('booster[{}]:\n'.format(i))
+                    fout.write(ret[i])
+        finally:
+            if need_close:
+                fout.close()
 
     def get_dump(self, fmap='', with_stats=False, dump_format="text"):
         """Returns the model dump as a list of strings.

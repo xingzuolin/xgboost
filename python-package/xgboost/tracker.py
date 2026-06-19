@@ -25,6 +25,10 @@ class ExSocket(object):
         nread = 0
         while nread < nbytes:
             chunk = self.sock.recv(min(nbytes - nread, 1024))
+            if not chunk:
+                raise ConnectionError(
+                    'Connection closed unexpectedly. '
+                    'Received {} of {} bytes.'.format(nread, nbytes))
             nread += len(chunk)
             res.append(chunk)
         return b''.join(res)
@@ -143,6 +147,7 @@ class RabitTracker(object):
 
     def __init__(self, hostIP, nslave, port=9091, port_end=9999):
         sock = socket.socket(get_family(hostIP), socket.SOCK_STREAM)
+        self.port = None
         for _port in range(port, port_end):
             try:
                 sock.bind((hostIP, _port))
@@ -152,6 +157,10 @@ class RabitTracker(object):
                 if e.errno in [98, 48]:
                     continue
                 raise
+        if self.port is None:
+            raise RuntimeError(
+                'Failed to bind to any port in range [{}, {}). '
+                'All ports are in use.'.format(port, port_end))
         sock.listen(256)
         self.sock = sock
         self.hostIP = hostIP

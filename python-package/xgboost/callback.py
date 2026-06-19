@@ -12,6 +12,12 @@ def _get_callback_context(env):
         context = 'train'
     elif env.model is None and env.cvfolds is not None:
         context = 'cv'
+    else:
+        raise ValueError(
+            'Callback context could not be determined. '
+            'Expected either model or cvfolds to be set in the environment, '
+            'but got model={}, cvfolds={}'.format(
+                type(env.model).__name__, type(env.cvfolds).__name__))
     return context
 
 

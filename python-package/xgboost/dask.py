@@ -417,7 +417,13 @@ def train(client, params, dtrain, *args, evals=(), **kwargs):
                          pure=False,
                          workers=workers)
     results = client.gather(futures)
-    return list(filter(lambda ret: ret is not None, results))[0]
+    valid_results = list(filter(lambda ret: ret is not None, results))
+    if not valid_results:
+        raise RuntimeError(
+            'All workers failed to produce training results. '
+            'This usually means all DMatrix partitions were empty. '
+            'Please check your data distribution across workers.')
+    return valid_results[0]
 
 
 def predict(client, model, data, *args):
